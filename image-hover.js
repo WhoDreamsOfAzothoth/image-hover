@@ -202,6 +202,8 @@ class ImageHoverHUD extends HandlebarsApplicationMixin(
             height: this.videoHeight,
           });
         });
+        // A missing/broken file never fires loadedmetadata; resolve so callers don't hang.
+        video.addEventListener("error", () => resolve(null));
         video.src = url; // start download meta-data
       } else {
         const img = new Image();
@@ -212,6 +214,8 @@ class ImageHoverHUD extends HandlebarsApplicationMixin(
             height: this.height,
           });
         });
+        // A missing/broken file never fires load; resolve so callers don't hang.
+        img.addEventListener("error", () => resolve(null));
         img.src = url;
       }
     });
@@ -225,7 +229,19 @@ class ImageHoverHUD extends HandlebarsApplicationMixin(
   cacheAvailableToken(url, applyToScreen) {
     canvas.hud.imageHover
       .loadSourceDimensions(url)
-      .then(({ width, height }) => {
+      .then((dimensions) => {
+        if (!dimensions) {
+          // File failed to load: don't leave an unpositioned HUD stuck in the top-left corner.
+          if (applyToScreen) canvas.hud.imageHover.close();
+          return;
+        }
+        let { width, height } = dimensions;
+        // SVGs without intrinsic size report 0x0, which makes the position math NaN
+        // (the HUD then sits unpositioned in the top-left). Fall back to a square.
+        if (!width || !height) {
+          width = 1;
+          height = 1;
+        }
         cacheImageNames[url] = {
           width: width,
           height: height,
@@ -450,10 +466,12 @@ Hooks.on("renderHeadsUpDisplayContainer", (app, html, data) => {
    */
   canvas.hud.imageHover.cacheAvailableToken(DEFAULT_TOKEN, false);
   for (const token of canvas.tokens.placeables) {
-    if (!token || !token.actor) return;
+    // `continue`, not `return`: one actor-less token shouldn't stop caching the rest of the scene.
+    if (!token || !token.actor) continue;
     if (!(token.actor.img in cacheImageNames)) {
       canvas.hud.imageHover.cacheAvailableToken(token.actor.img, false);
-    } else if (token.actor.img === DEFAULT_TOKEN) {
+    }
+    if (token.actor.img === DEFAULT_TOKEN) {
       canvas.hud.imageHover.cacheAvailableToken(
         token.document.texture.src,
         false
@@ -513,8 +531,18 @@ const renderHoverSetting = async (app, html, data) => {
    * Create flags and apply to token configuration html.
    * Ensure flag is updated on "update" and correct value is shown when changed.
    */
-  if (data.isGM) {
+  if (data.isGM ?? game.user.isGM) {
     const token = app.document ?? app.token;
+    if (typeof token?.getFlag !== "function") return;
+
+    // Convert html to native DOM element if it's a jQuery object (jQuery may not exist on newer cores)
+    const rootEl =
+      typeof jQuery !== "undefined" && html instanceof jQuery ? html[0] : html;
+
+    // Find the tab content container; skip if missing or our fields were already added
+    // (AppV2 fires the render hook again on partial re-renders).
+    const nav = rootEl.querySelector('div[data-tab="appearance"]');
+    if (!nav || nav.querySelector("input.specific-image-hover")) return;
 
     const hideImageStatus = (await token.getFlag("image-hover", "hideArt"))
       ? "checked"
@@ -525,11 +553,6 @@ const renderHoverSetting = async (app, html, data) => {
     data.hideHoverStatus = hideImageStatus;
     data.specificArtStatus = specificImageStatus;
 
-    // Convert html to native DOM element if it's a jQuery object
-    const rootEl = html instanceof jQuery ? html[0] : html;
-
-    // Find the tab content container
-    const nav = rootEl.querySelector('div[data-tab="appearance"]');
     const contents = await foundry.applications.handlebars.renderTemplate(
       "modules/image-hover/templates/image-hover-token-config.html",
       data
@@ -582,6 +605,7 @@ Hooks.on("deleteToken", (...args) => clearArt());
  * Occasions to remove character art from screen due to weird hover hook interaction.
  */
 Hooks.on("closeActorSheet", (...args) => clearArt());
+Hooks.on("closeActorSheetV2", (...args) => clearArt()); // ApplicationV2 sheets (e.g. dnd5e 5.x) fire this name instead
 Hooks.on("closeSettingsConfig", (...args) => clearArt());
 Hooks.on("closeApplication", (...args) => clearArt());
 

@@ -1,5 +1,13 @@
 # Version history
 
+## Version 3.2.1
+
+- Art no longer gets stuck in the top-left corner when an image fails to load or is an SVG with no intrinsic size.
+- Scene image pre-caching no longer stops at the first token without an actor.
+- Art closes when an ApplicationV2 actor sheet (e.g. dnd5e 5.x) is closed.
+- Token config fields are not duplicated on re-render, and no longer error if jQuery is unavailable.
+- Manifest and release workflow point at WhoDreamsOfAzothoth/image-hover; manifest uses the latest-release URL so updates are detected.
+
 ## Version 3.0.5
 
 - Hides art for tokens with imprecise vision.
